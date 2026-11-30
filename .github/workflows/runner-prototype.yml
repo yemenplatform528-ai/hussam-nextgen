@@ -5,10 +5,13 @@ on:
     paths:
       - "app/runner/**"
       - "tests/runner/**"
+      - "tests/test_core_closure.py"
       - "app/core/governance/**"
       - "app/core/models/**"
       - "app/core/persistence.py"
       - "alembic/**"
+      - "requirements.lock"
+      - "pyproject.toml"
       - ".github/workflows/runner-prototype.yml"
       - "docs/ADR-0001-runner-v1-vs-v4.md"
 
