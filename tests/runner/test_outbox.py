@@ -135,14 +135,15 @@ def append_application_event(
 ):
     with Session(engine) as session:
         with session.begin():
-            session.add(
-                Tenant(
-                    id=tenant_id,
-                    name=f"Runner integration tenant {tenant_id}",
-                    status="active",
+            if session.get(Tenant, tenant_id) is None:
+                session.add(
+                    Tenant(
+                        id=tenant_id,
+                        name=f"Runner integration tenant {tenant_id}",
+                        status="active",
+                    )
                 )
-            )
-            session.flush()
+                session.flush()
             return OutboxRepository(session).append(
                 DomainEvent(
                     event_type=event_type,
