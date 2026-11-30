@@ -98,13 +98,31 @@ class PostgresQueue:
             if row:
                 return row[0]
             existing = self.connection.execute(
-                """SELECT id FROM hussam_runner_v1.tasks
+                """SELECT id,task_type,handler_version,payload,priority,max_attempts
+                   FROM hussam_runner_v1.tasks
                    WHERE tenant_id=%s AND idempotency_key=%s""",
                 (tenant_id, idempotency_key),
             ).fetchone()
             if existing is None:
                 raise RuntimeError("idempotency conflict could not be resolved")
-            return existing[0]
+            (
+                existing_id, existing_type, existing_version, existing_payload,
+                existing_priority, existing_max_attempts,
+            ) = existing
+            if isinstance(existing_payload, str):
+                existing_payload = json.loads(existing_payload)
+            same_contract = (
+                existing_type == task_type
+                and existing_version == handler_version
+                and existing_payload == safe_payload
+                and existing_priority == priority
+                and existing_max_attempts == max_attempts
+            )
+            if not same_contract:
+                raise ValueError(
+                    "idempotency key is already bound to a different task contract"
+                )
+            return existing_id
 
     def claim(self, *, tenant_id: int, worker_id: str,
               lease_seconds: int = 60) -> dict[str, Any] | None:
