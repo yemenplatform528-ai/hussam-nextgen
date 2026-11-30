@@ -69,18 +69,33 @@ class PostgresOutboxRelay:
                     task_id = inserted[0]
                 else:
                     existing = self.connection.execute(
-                        """SELECT id FROM hussam_runner_v1.tasks
+                        """SELECT id,task_type,handler_version,payload
+                           FROM hussam_runner_v1.tasks
                            WHERE tenant_id=%s AND idempotency_key=%s""",
                         (tenant_id,idempotency_key),
                     ).fetchone()
                     if existing is None:
                         raise RuntimeError("outbox idempotency conflict could not be resolved")
-                    task_id = existing[0]
-                self.connection.execute(
+                    existing_id, existing_type, existing_version, existing_payload = existing
+                    if isinstance(existing_payload, str):
+                        existing_payload = json.loads(existing_payload)
+                    if (
+                        existing_type != task_type
+                        or existing_version != "1"
+                        or existing_payload != task_payload
+                    ):
+                        raise RuntimeError(
+                            "outbox idempotency key is already bound to a different task contract"
+                        )
+                    task_id = existing_id
+                published_row = self.connection.execute(
                     """UPDATE outbox_events SET published=true
-                       WHERE id=%s AND tenant_id=%s AND published=false""",
+                       WHERE id=%s AND tenant_id=%s AND published=false
+                       RETURNING id""",
                     (event_pk,tenant_id),
-                )
+                ).fetchone()
+                if published_row is None or published_row[0] != event_pk:
+                    raise RuntimeError("outbox source event was not marked published")
                 self.connection.execute(
                     """INSERT INTO hussam_runner_v1.audit_events
                        (task_id,tenant_id,event_type,safe_metadata)

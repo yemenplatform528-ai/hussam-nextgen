@@ -71,3 +71,41 @@ def test_outbox_duplicate_does_not_rollback_outer_transaction():
         assert first.id == second.id
         assert len(s.scalars(select(OutboxEvent)).all()) == 1
         assert s.scalar(select(Tenant).where(Tenant.name == "B")) is not None
+
+def test_outbox_event_id_cannot_alias_another_tenant_or_different_payload():
+    Factory = factory()
+    with Factory() as session:
+        tenant_a = Tenant(name="Outbox owner", status="active")
+        tenant_b = Tenant(name="Different tenant", status="active")
+        session.add_all([tenant_a, tenant_b])
+        session.flush()
+        repo = OutboxRepository(session)
+        original = DomainEvent(
+            "order.created", "order", "order-1", tenant_a.id,
+            {"amount": 5}, event_id="evt-global-id",
+        )
+        saved = repo.append(original)
+
+        conflicting_events = [
+            DomainEvent(
+                "order.created", "order", "order-1", tenant_b.id,
+                {"amount": 5}, event_id="evt-global-id",
+            ),
+            DomainEvent(
+                "order.created", "order", "order-1", tenant_a.id,
+                {"amount": 99}, event_id="evt-global-id",
+            ),
+            DomainEvent(
+                "order.cancelled", "order", "order-1", tenant_a.id,
+                {"amount": 5}, event_id="evt-global-id",
+            ),
+        ]
+        for conflicting in conflicting_events:
+            with pytest.raises(ValueError, match="already bound to a different event"):
+                repo.append(conflicting)
+
+        same = repo.append(original)
+        session.commit()
+        assert same.id == saved.id
+        assert len(session.scalars(select(OutboxEvent)).all()) == 1
+

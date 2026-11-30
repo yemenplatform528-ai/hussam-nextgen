@@ -42,7 +42,7 @@ def test_enqueue_is_idempotent_and_tenant_scoped(db):
     key = str(uuid.uuid4())
     first = queue.enqueue(tenant_id=tenant, task_type="demo", payload={"x": 1},
                           idempotency_key=key)
-    second = queue.enqueue(tenant_id=tenant, task_type="demo", payload={"x": 2},
+    second = queue.enqueue(tenant_id=tenant, task_type="demo", payload={"x": 1},
                            idempotency_key=key)
     assert first == second
     assert queue.claim(tenant_id=tenant + 1, worker_id="other") is None
@@ -50,6 +50,39 @@ def test_enqueue_is_idempotent_and_tenant_scoped(db):
     assert claimed and claimed["id"] == first
     queue.complete(claimed)
 
+
+
+
+def test_enqueue_rejects_idempotency_key_reused_for_different_task_contract(db):
+    queue = PostgresQueue(db)
+    tenant = tenant_id()
+    key = str(uuid.uuid4())
+    first = queue.enqueue(
+        tenant_id=tenant, task_type="demo", payload={"x": 1},
+        idempotency_key=key, handler_version="1", priority=2, max_attempts=3,
+    )
+    conflicting_contracts = [
+        {"task_type":"other", "payload":{"x":1}, "handler_version":"1", "priority":2, "max_attempts":3},
+        {"task_type":"demo", "payload":{"x":2}, "handler_version":"1", "priority":2, "max_attempts":3},
+        {"task_type":"demo", "payload":{"x":1}, "handler_version":"2", "priority":2, "max_attempts":3},
+        {"task_type":"demo", "payload":{"x":1}, "handler_version":"1", "priority":9, "max_attempts":3},
+        {"task_type":"demo", "payload":{"x":1}, "handler_version":"1", "priority":2, "max_attempts":4},
+    ]
+    for contract in conflicting_contracts:
+        with pytest.raises(ValueError, match="different task contract"):
+            queue.enqueue(tenant_id=tenant, idempotency_key=key, **contract)
+    same = queue.enqueue(
+        tenant_id=tenant, task_type="demo", payload={"x":1},
+        idempotency_key=key, handler_version="1", priority=2, max_attempts=3,
+    )
+    assert same == first
+    with db.transaction():
+        db.execute("SELECT set_config('app.tenant_id', %s, true)", (str(tenant),))
+        count = db.execute(
+            "SELECT count(*) FROM hussam_runner_v1.tasks WHERE tenant_id=%s AND idempotency_key=%s",
+            (tenant,key),
+        ).fetchone()[0]
+    assert count == 1
 
 def test_checkpoint_and_audit_are_persisted(db):
     queue = PostgresQueue(db)
